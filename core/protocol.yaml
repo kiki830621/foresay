@@ -1,0 +1,334 @@
+# Foresay Core — Host-Agnostic Confirmation Protocol
+# Version: 5.1.0  (see ../VERSION)
+# Date: 2026-07-31
+#
+# The host-agnostic core of Foresay: the confirmation loop, the function/argument
+# model, the confirmation-format shapes, the report-format shapes, the residue
+# rule, the disambiguation taxonomy, response types, and the workflow —
+# independent of any host system.
+#
+# Concrete operations, format templates, and vocabulary live in an extension
+# under ../extensions/ . The relational SQL-query extension is the canonical
+# one. See ../extensions/README.md for the extension contract.
+
+meta:
+  version: "5.1.0"
+  name: "Foresay Core Confirmation Protocol"
+  description: |
+    Foresay is not an input language for humans to learn. It is a structured
+    output format an AI uses to confirm its understanding of a request
+    before executing it.
+
+      Human speaks naturally
+        -> AI renders a structured confirmation (a function over arguments)
+        -> Human confirms or corrects
+        -> AI executes
+
+    Foresay is host-agnostic, and it reaches what SQL reaches without the
+    human writing SQL: a data query goes through the relational host
+    (../extensions/relational/), whose grammar renders the request as an
+    explicit pipeline and whose semantics.md cites relational algebra for its
+    meaning (see ./semantics.md — Foresay cites a host's semantics, never
+    invents one). SQL's precision, the AI's writing, the human's assent.
+    Relational is the canonical host and the protocol's original special
+    case — not the limit of what a host can be.
+
+# Core Principles
+principles:
+  - id: "P1"
+    name: "Read-Only for Humans"
+    description: "Humans only READ and confirm a confirmation; they never write Foresay."
+    rationale: "Eliminates the learning curve while keeping precision."
+
+  - id: "P2"
+    name: "Explicit over Implicit"
+    description: "Every operation, argument, and assumption in a confirmation is visible."
+    rationale: "Hidden assumptions are exactly what the confirmation loop exists to surface."
+
+  - id: "P3"
+    name: "Dynamic Confirmation Loop"
+    description: "Consensus is reached through dialogue, not perfect first-attempt parsing."
+    rationale: "Natural language is inherently ambiguous; clarify before execute."
+
+# The Function/Argument Model
+# Full treatment: docs/concept.md §4.
+function_argument_model:
+  description: |
+    Every request decomposes into a FUNCTION (the operation) and its
+    ARGUMENTS (the entities it acts on). The two behave differently:
+
+      function — the operation. CLOSED per host (a host performs finitely
+                 many kinds of operation). Meaning pinned by a formal
+                 semantics (see semantics.md). Unclarity is always
+                 ambiguity — a pick from the host's finite operation set.
+
+      argument — the referent. OPEN — a human concept resolved into a
+                 machine value. Unclarity may be vagueness (no finite menu;
+                 forced explicit + negotiated) or ambiguity (discrete senses).
+  seam: |
+    The closed function core carries a formal semantics; the open argument
+    frontier is resolved by the confirmation loop. Function/argument is the
+    seam between them.
+
+# Confirmation Format Shapes
+# Abstract shapes. An extension renders each shape concretely for its host
+# (e.g. the relational extension renders `read` as a pipeline).
+confirmation_format_shapes:
+
+  read:
+    purpose: "Confirm a non-mutating request (a query / retrieval / search)."
+    shape: |
+      I understand you want:
+
+      {function} {arguments}
+
+      [Not operationalized — you confirm this yourself: {residue}]
+
+      Is this correct?
+
+  operation:
+    purpose: "Confirm a mutating request (a side-effecting operation)."
+    shape: |
+      I will perform:
+
+      {action} on {target}
+      with {parameters}
+
+      This will affect approximately {scope}.
+      [Warning: this action cannot be undone.]
+      [Not operationalized — you confirm this yourself: {residue}]
+
+      Proceed?
+    rule: "An irreversible operation is never traceable — it takes the confirm branch and uses this shape, unless the request itself already confirms it (workflow.pre_confirmed), in which case it runs and reports. A reversible bulk operation may run directly: scale alone does not force a gate."
+
+  disambiguation:
+    purpose: "Surface a choice when a function or argument is unclear."
+    shape: |
+      "{term}" could mean:
+
+      1. {option_1} (Recommended)
+      2. {option_2}
+      3. {option_3}
+
+      Which do you mean?
+
+# Report Format Shapes
+# The post-hoc counterpart of a confirmation. The traceable branch skips the
+# confirmation gate; what it owes the human instead is a trace of what actually
+# ran. A report is NOT a confirmation, which is why it is a collection of its
+# own rather than an entry under confirmation_format_shapes.
+# Abstract shapes. An extension renders each concretely for its host.
+report_format_shapes:
+
+  # A read has no report shape: its result IS the report (see
+  # workflow.traceable.run_then_report). That absence is deliberate, and it is
+  # stated here — an *unstated* absence is precisely the defect this section
+  # repairs (issue #10).
+  operation:
+    purpose: "State what a traceable run actually did — the trace the run branch owes."
+    shape: |
+      Done:
+
+      {action} on {target}
+      affected {scope}
+
+      [Not operationalized — you confirm this yourself: {residue}]
+    rule: |
+      The `operation` confirmation shape says "will affect approximately
+      {scope}" — an estimate, before the fact. This shape states the ACTUAL
+      extent, after the fact; a report that merely repeats the estimate is not
+      a trace. Residue carries over unchanged: what the rendering could not
+      operationalize before the run is still not operationalized after it.
+
+# Residue — a RULE, not a shape.
+# Lived at `confirmation_format_shapes.residue` until 5.0.0. It was moved out
+# because it is a constraint ON shapes, not one of them: it has no template of
+# its own and no workflow terminal renders it. A collection named for shapes
+# that also holds a rule is how that collection became a dumping ground — see
+# issue #11, and scripts/check-conformance.py C4, which now makes it loud.
+residue:
+  purpose: |
+    The part of a request that could NOT be operationalized — typically its
+    *purpose*, or the context it should be read within (its horizon). See
+    docs/concept.md §4.6.
+  applies_to: |
+    Every shape that renders the request AS A WHOLE — whether it renders what
+    would be done (a confirmation) or what was done (a report).
+
+    Stated as a class, not a list, and deliberately so: the wording this
+    replaces enumerated `read` and `operation` by name, and when 4.2.0 added
+    the report shape the enumeration did not follow. The report template ended
+    up carrying a residue line that no rule authorised, while the rule that
+    governs residue excluded reports on its face. An enumeration is a list that
+    goes stale the next time the set grows.
+
+    A `disambiguation` is outside the class. It asks about one term; it does
+    not claim to represent the request, so there is no gap between request and
+    rendering for it to be honest about.
+  rule: |
+    Foresay renders the operationalizable part of a request as function +
+    arguments. When a request carries intent the rendering cannot capture, the
+    rendering MUST append the bracketed residue line — omitted only when there
+    is no residue. Silently dropping residue is a violation: an honest
+    reduction is not the same as a false claim of completeness.
+
+# Disambiguation Taxonomy
+# The KINDS of unclarity. An extension supplies concrete triggers under each.
+disambiguation_taxonomy:
+
+  function_ambiguity:
+    description: "Which operation is meant. The host operation set is closed, so this always resolves to a pick from a finite menu."
+    resolution: "disambiguation shape — pick one."
+
+  argument_vagueness:
+    description: "What counts — a fuzzy-boundary term ('recent', 'high-value'). No finite menu exists."
+    resolution: "force an explicit value, then negotiate it."
+
+  argument_ambiguity:
+    description: "Which discrete sense of a referent ('sales' = revenue or quantity)."
+    resolution: "disambiguation shape — pick one."
+
+# Response Types
+response_types:
+  confirmed:
+    description: "User confirms the AI's understanding."
+    triggers: ["對", "是", "正確", "yes", "ok"]
+    action: "Proceed to execution."
+  modified:
+    description: "User provides a correction."
+    triggers: ["不對，改成…", "其實我要的是…"]
+    action: "Update the confirmation and re-present."
+  rejected:
+    description: "User rejects the interpretation entirely."
+    triggers: ["不是", "錯了", "完全不對"]
+    action: "Ask for clarification and restart."
+  clarified:
+    description: "User adds context."
+    triggers: ["還要加上…", "另外…"]
+    action: "Incorporate and re-present."
+
+# Workflow
+# Foresay's atomic move is a DRYRUN — the AI computes "what I would do" without
+# committing — then branches on two properties read off that dryrun.
+workflow:
+  dryrun: "Given a natural-language request, render it as a function over arguments WITHOUT committing, and assess the two properties below."
+
+  properties:
+    clarity:    "Exactly one interpretation — no residual ambiguity, no unmarked residue."
+    reversible: "A mistake is recoverable — state restorable, no unrecoverable cost (compute / money / quota), nothing externally observed (a sent message cannot be un-seen)."
+    pre_confirmed: "The request itself confirms the irreversible act (see `pre_confirmed` below). Assessed only when clarity holds and reversible does not."
+
+  branch:
+    not_clear:                "Disambiguate (per the disambiguation taxonomy), then re-dryrun."
+    clear_and_not_reversible: "Confirm — render the format shape, await the user, then execute or iterate."
+    clear_not_reversible_pre_confirmed: "Run — the request was the confirmation; then report what was done."
+    clear_and_reversible:     "Run directly — then report what was done."
+
+  # Which shape each terminal renders. This map is the linkage that was missing:
+  # without it the workflow named no shape collection at all, so a terminal could
+  # carry a normative MUST with no artifact behind it and nothing would notice.
+  # Kept in sync with `branch` by scripts/check-conformance.py (issue #10).
+  renders:
+    not_clear:                ["confirmation_format_shapes.disambiguation"]
+    clear_and_not_reversible: ["confirmation_format_shapes.read", "confirmation_format_shapes.operation"]
+    # Only the operation report is listed: for a read the result IS the report,
+    # so there is nothing to render. See traceable.run_then_report below.
+    clear_and_reversible:     ["report_format_shapes.operation"]
+    # The request stood in for the confirmation, so only the trace is owed.
+    clear_not_reversible_pre_confirmed: ["report_format_shapes.operation"]
+
+  traceable:
+    definition: "clarity AND reversible. A traceable dryrun runs without a confirmation gate."
+    run_then_report: |
+      The run branch MUST end in a report — the literal sense of 'traceable'
+      is that the run leaves a trace. Skipping the confirmation gate is sound
+      only because a mistake is recoverable, and recovery requires the human
+      to learn the run happened. For a read the result is itself the report;
+      for an operation the AI MUST state what was done.
+
+  pre_confirmed:
+    definition: "clarity AND NOT reversible AND the request confirms the act. The request stands in for the confirmation; the run still ends in a report."
+    conditions:
+      - id: "PC1"
+        name: "clarity"
+        rule: "Exactly one interpretation. Pre-confirmation is not inferred intent: a request that admits two plausible readings is not_clear and goes to disambiguation."
+      - id: "PC2"
+        name: "named act"
+        rule: "The request names the irreversible act itself ('change X and push it', 'deploy the site'), not only the change that would precede it."
+      - id: "PC3"
+        name: "no excess"
+        rule: "The payload contains nothing the request did not specify, and nothing the requester has not seen. Text the AI wrote and the requester has not read is excess."
+    host_scope: |
+      A host MUST list, as a closed enumeration, the acts a request may
+      pre-confirm; an act outside the list takes the confirm branch. By default
+      an act whose payload reaches a party other than the requester (a message,
+      a submission, a post that others read) is outside the list.
+    delegation: |
+      A confirmation does not travel as a relayed claim. When one host delegates
+      a task to another, the task carries the original request verbatim as its
+      scope, and the receiving host tests PC1-PC3 against that request. A relayed
+      "the user approved" is not a request and confirms nothing.
+    rationale: |
+      The confirm gate exists so the human sees the exact operation before an
+      unrecoverable step. When the request already is that exact operation,
+      rendering it back is a round-trip that carries no new information. When the
+      AI inferred or added anything, the gate is doing its job and stays.
+
+# Enforcement
+# Foresay is a protocol, not a runtime — it cannot enforce itself. A host LLM
+# can skip phases under conversational load. See ../extensions/README.md.
+enforcement:
+  statement: "Foresay specifies the protocol; enforcing it is the host's responsibility."
+  recommendation: |
+    An adopting host SHOULD bind each workflow phase to a commitment device
+    that makes a skipped phase observable (e.g. one task-tracker entry per
+    phase). Demonstrated in examples/email_archive_case_study.md.
+
+# Extensions
+# An extension specializes this core for one host. See ../extensions/README.md
+# for the contract. The relational SQL-query extension is the canonical one.
+extensions:
+  contract: "../extensions/README.md"
+  canonical: "relational"
+
+changelog:
+  - version: "5.1.0"
+    date: "2026-10-31"
+    changes:
+      - "Added workflow.pre_confirmed: a request that fixes the function and every argument, names the irreversible act, and adds nothing the requester has not seen is itself the confirmation; the run still ends in a report."
+      - "New terminal clear_not_reversible_pre_confirmed renders report_format_shapes.operation."
+      - "confirmation_format_shapes.operation.rule names the exception."
+      - "Hosts enumerate the acts a request may pre-confirm; acts whose payload reaches a third party are outside by default. A relayed approval confirms nothing (pre_confirmed.delegation)."
+
+  - version: "5.0.0"
+    date: "2026-07-31"
+    breaking:
+      - "REMOVED the path `confirmation_format_shapes.residue`. The rule now lives at the top-level `residue` node. Nothing about the obligation changed; only where it is written."
+    changes:
+      - "residue was never a shape — it has no template and no workflow terminal renders it. It is a constraint ON shapes, and it now sits beside them rather than inside their collection."
+      - "residue.applies_to states its scope as a CLASS (every shape that renders the request as a whole) instead of enumerating `read` and `operation`. The enumeration had already gone stale: 4.2.0's report shape carried a residue line no rule authorised."
+      - "Disambiguation is explicitly outside that class — it asks about one term, it does not claim to represent the request."
+      - "conformance check gains C4, the reverse assertion: every entry in a `*_format_shapes` collection must be rendered by some workflow terminal."
+
+  - version: "4.2.0"
+    date: "2026-07-31"
+    changes:
+      - "Added report_format_shapes — the run branch's MUST finally has an artifact behind it."
+      - "workflow.renders names the shape each terminal renders; the linkage is mechanically checked."
+      - "Grammar: Rendering ::= Confirmation | Report — a report is not a confirmation."
+      - "A read has no report shape (its result is the report); the absence is now stated, not silent."
+
+  - version: "4.1.0"
+    date: "2026-05-19"
+    changes:
+      - "Workflow re-modeled as a dryrun + traceability gate (was 6 unconditional steps)."
+      - "traceable = clarity AND reversible; a traceable dryrun runs without a confirmation gate, then reports."
+      - "operation rule: irreversibility — not scale — is what forces the confirm branch."
+
+  - version: "4.0.0"
+    date: "2026-05-19"
+    changes:
+      - "Re-scope: NSQL split into a host-agnostic core + per-host extensions."
+      - "SQL-query relocated to extensions/relational/ as the canonical special case."
+      - "Added the function/argument model and the disambiguation taxonomy."
+      - "Added the residue shape (§4.6) and the enforcement statement."

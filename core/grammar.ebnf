@@ -1,0 +1,94 @@
+/*
+ * Foresay Core Grammar — the host-agnostic rendering envelope
+ * Version: 5.1.0  (see ../VERSION)
+ * Date: 2026-07-31
+ *
+ * Defines the ABSTRACT structure every Foresay rendering shares: a function
+ * applied to arguments. It is deliberately small — the closed set of
+ * operations and their concrete syntax are defined per host extension.
+ * The canonical host grammar: ../extensions/relational/grammar.ebnf
+ *
+ * Normativity (docs/concept.md §4.5): this grammar is normative for the
+ * confirmation ENVELOPE; a host extension's grammar is normative for that
+ * host's OPERATIONS.
+ */
+
+/* What the AI renders is either a CONFIRMATION (before the fact, asking for
+ * assent) or a REPORT (after the fact, leaving a trace). The traceable branch
+ * skips the confirmation gate and owes a report instead — see protocol.yaml
+ * workflow.renders, which names the shape each branch terminal renders. */
+Rendering             ::= Confirmation | Report
+
+/* A confirmation renders one request in one of three shapes. */
+Confirmation          ::= ReadConfirmation | OperationConfirmation | Disambiguation
+
+/* A report renders what a traceable run actually did. There is no read report:
+ * a read's result IS its report, so it has nothing to render. */
+Report                ::= OperationReport
+
+/* Read — a non-mutating request (query / retrieval / search). */
+ReadConfirmation      ::= Function ArgumentList [ResidueLine]
+
+/* Operation — a mutating request. Carries an explicit, visible scope. */
+OperationConfirmation ::= Action 'on' Target ['with' ParameterList] ['affecting' Scope] [ResidueLine]
+
+/* Operation report — the post-hoc counterpart of OperationConfirmation.
+ * Two deliberate asymmetries with it:
+ *   'Done'  — a leading marker, so a report is separable from a confirmation
+ *             at the first token. This rests on the host's OperationName set
+ *             being closed — docs/ambiguity.md §5 puts syntactic elimination
+ *             on "grammar.ebnf + dictionary discipline", not on the grammar
+ *             alone. A host admitting an operation literally named Done would
+ *             break it.
+ *   Scope   — REQUIRED here, optional there. A trace without extent is not a
+ *             trace. Note the tense: 'affecting' is an estimate before the
+ *             fact, 'affected' is the actual extent after it.
+ * Scope: this file is the ABSTRACT envelope and its Argument placeholders are
+ * open, so it does not by itself pin a unique parse for every string. Concrete
+ * separation is the host extension grammar's job. Do not read the two
+ * asymmetries above as a claim that this file alone is unambiguous. */
+OperationReport       ::= 'Done' Action 'on' Target 'affected' Scope [ResidueLine]
+
+/* Residue — the bracketed line protocol.yaml's top-level `residue` rule
+ * requires: the part of the request the rendering could NOT operationalize,
+ * handed back to the human rather than silently dropped. Attached to exactly
+ * the productions in `residue.applies_to`'s class — the shapes that render
+ * the request AS A WHOLE. Disambiguation takes no ResidueLine: it asks about
+ * one term and does not claim to represent the request (#11, #14).
+ * HONEST NOTE: these three attachment sites are an enumeration of that class.
+ * EBNF cannot say "every whole-request rendering" without an intermediate
+ * nonterminal (rejected — it would restructure Rendering under #9's feet),
+ * so a future qualifying shape must remember to attach [ResidueLine], and no
+ * check will remind it. The same enumeration risk residue.applies_to's prose
+ * explains — here it is structural. */
+ResidueLine           ::= '[Not operationalized — you confirm this yourself:' ResidueText ']'
+ResidueText           ::= /* the unoperationalized intent — purpose, horizon — in prose */
+
+/* Disambiguation — a choice between interpretations. */
+Disambiguation        ::= Term 'could mean' OptionList
+OptionList            ::= Option {Option}
+Option                ::= Index InterpretationText ['(Recommended)']
+
+/* Function / Action — the OPERATION. Drawn from a CLOSED, host-specific set;
+ * the host extension's grammar enumerates the actual operation names. */
+Function              ::= OperationName
+Action                ::= OperationName
+OperationName         ::= /* host-defined — see the host extension's grammar */
+
+/* Arguments — the OPEN frontier, resolved by the confirmation loop. */
+ArgumentList          ::= Argument {Argument}
+Argument              ::= Referent | Condition | Modifier
+Referent              ::= /* a host entity, resolved from a human concept */
+Condition             ::= /* a constraint on referents */
+Modifier              ::= /* ordering, limit, scope, and similar qualifiers */
+
+Target                ::= Referent
+ParameterList         ::= Parameter {',' Parameter}
+Parameter             ::= /* host-defined */
+Scope                 ::= /* an explicit count or extent of what is affected */
+
+/* Lexical */
+Term                  ::= /* the natural-language fragment being disambiguated */
+Index                 ::= Digit {Digit} '.'
+InterpretationText    ::= /* free text describing one interpretation */
+Digit                 ::= '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9'

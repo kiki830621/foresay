@@ -1,0 +1,433 @@
+# Foresay Extension: relational — SQL-Style Data Queries
+# Version: 5.1.0  (see ../../VERSION)
+# Date: 2026-07-31
+#
+# The CANONICAL host extension — SQL-style data queries, the protocol's
+# original special case. This file is how Foresay reaches what SQL reaches
+# without the human writing SQL: the pipeline format below renders a query
+# explicitly, and ./semantics.md cites relational algebra for its meaning.
+#
+# This file specializes the host-agnostic core (../../core/protocol.yaml) for
+# the relational host: concrete confirmation formats, concrete report formats,
+# concrete disambiguation triggers, and schema integration. Principles, response
+# types, the workflow, and the function/argument model live in the core.
+
+meta:
+  version: "5.1.0"
+  name: "Foresay Relational Extension"
+  host: "relational data store (SQL / dplyr / pandas / any tabular source)"
+  extends: "../../core/protocol.yaml"
+  description: |
+    Renders the core confirmation-format shapes for the relational host:
+      core `read`           -> pipeline format (default) / sql_like format
+      core `operation`      -> operation format (UPDATE / DELETE / INSERT ...)
+      core `disambiguation` -> triggers D1–D5 below
+
+  design_decisions:
+    - "Natural language is USER INPUT, never a confirmation format"
+    - "Pipeline is the DEFAULT read format (most precise, least ambiguous)"
+    - "SQL-like is an ALTERNATIVE read format for users who prefer SQL style"
+
+# Principles, response types, workflow, and the function/argument model:
+# see ../../core/protocol.yaml — they are host-agnostic and not repeated here.
+
+# Confirmation Formats  (concrete renderings of the core `read` / `operation` shapes)
+confirmation_formats:
+
+  # ============================================================
+  # PIPELINE FORMAT (DEFAULT)
+  # Most precise, explicit operation order, least ambiguous
+  # ============================================================
+  pipeline:
+    description: "Default format for data queries - explicit operation chain"
+    default: true
+    template: |
+      我理解您要的是：
+
+      {source}
+        -> filter({conditions})
+        -> group({dimensions})
+        -> aggregate({operations})
+        -> sort({order})
+        -> limit({n})
+
+      這樣對嗎？
+
+    template_minimal: |
+      我理解您要的是：
+
+      {source} -> {operation_chain}
+
+      這樣對嗎？
+
+    components:
+      source: "Source table or dataset"
+      filter: "Row filtering conditions (optional)"
+      group: "Grouping dimensions (optional)"
+      aggregate: "Aggregation operations with named outputs"
+      sort: "Sort specification (optional)"
+      limit: "Row limit (optional)"
+
+    examples:
+      - name: "Basic aggregation"
+        input: "給我各區域的銷售總額"
+        output: |
+          Orders
+            -> group(region)
+            -> aggregate(total_sales = sum(amount))
+
+      - name: "Filtered aggregation"
+        input: "上個月已完成訂單的客戶消費排名"
+        output: |
+          Orders
+            -> filter(status = 'completed' AND date in [2024-11-01, 2024-11-30])
+            -> group(customer_id)
+            -> aggregate(total_spent = sum(amount))
+            -> sort(total_spent desc)
+
+      - name: "Complex pipeline"
+        input: "找出消費前10名的VIP客戶"
+        output: |
+          Customers
+            -> filter(tier = 'VIP')
+            -> join(Orders, on: customer_id)
+            -> group(customer_id, customer_name)
+            -> aggregate(total_spent = sum(amount), order_count = count(*))
+            -> sort(total_spent desc)
+            -> limit(10)
+
+  # ============================================================
+  # SQL-LIKE FORMAT (ALTERNATIVE)
+  # More readable for SQL-familiar users, but less explicit order
+  # ============================================================
+  sql_like:
+    description: "Alternative format for SQL-familiar users"
+    default: false
+    template: |
+      我理解您要的是：
+
+      transform {source} to {target}
+      as {operations}
+      [grouped by {dimensions}]
+      [where {conditions}]
+      [ordered by {sort}]
+      [limit {n}]
+
+      這樣對嗎？
+
+    components:
+      source: "Source table or dataset"
+      target: "Result name (can be implicit)"
+      operations: "Calculations or selections"
+      dimensions: "Grouping fields (optional)"
+      conditions: "Filter conditions (optional)"
+      sort: "Sort specification (optional)"
+      n: "Row limit (optional)"
+
+    examples:
+      - name: "Basic query"
+        input: "各區域銷售總額"
+        output: |
+          transform Orders to RegionSales
+          as sum(amount) as total_sales
+          grouped by region
+
+    note: |
+      SQL-like format has implicit operation order (WHERE before GROUP BY).
+      Use Pipeline format when operation order matters or could be ambiguous.
+
+  # ============================================================
+  # OPERATION FORMAT
+  # For data modification or system operations (CREATE, UPDATE, DELETE)
+  # ============================================================
+  operation:
+    description: "For data modification or system operations"
+    template: |
+      我將執行以下操作：
+
+      {action} on {target}
+      with {parameters}
+      [affecting {scope}]
+
+      ⚠️ 此操作將影響約 {count} 筆資料
+      [⚠️ 此操作無法復原]
+
+      確認執行嗎？
+
+    components:
+      action: "The operation to perform (CREATE, UPDATE, DELETE, INSERT, etc.)"
+      target: "The target table or resource"
+      parameters: "Parameters for the operation"
+      scope: "Scope description (optional)"
+      count: "Estimated affected records"
+
+    examples:
+      - name: "Bulk update"
+        input: "把超過半年沒購買的客戶標記為不活躍"
+        output: |
+          UPDATE on Customers
+          with status = 'inactive'
+          affecting customers where last_purchase < '2024-06-24'
+
+          ⚠️ 此操作將影響約 1,247 筆資料
+          ⚠️ 此操作無法復原
+
+          確認執行嗎？
+
+# Report Formats
+# The relational rendering of core's `report_format_shapes`. A report is NOT a
+# confirmation — it asks for nothing — so it lives in its own node rather than
+# under confirmation_formats, mirroring the split in core.
+report_formats:
+
+  # There is no read report: a query's result table IS its report. See
+  # traceability.run_directly below, which already said so.
+  operation:
+    description: "The trace an operation owes after running without a confirmation gate"
+    template: |
+      已執行：
+
+      {action} on {target}
+      實際影響 {count} 筆資料
+      [未能操作化，請您自行確認：{residue}]
+
+    components:
+      action: "The operation that ran (UPDATE, INSERT, DELETE, etc.)"
+      target: "The table or resource it ran against"
+      count: "ACTUAL affected row count — not the pre-run estimate"
+      residue: "Intent the rendering could not operationalize (optional)"
+
+    examples:
+      - name: "Reversible bulk update, run directly"
+        input: "把上週建立的訂單都標記為已對帳"
+        output: |
+          已執行：
+
+          UPDATE on Orders
+          實際影響 312 筆資料
+
+    note: |
+      The operation confirmation says 此操作將影響約 {count} 筆資料 — an estimate,
+      before the fact. This one states 實際影響 {count} 筆 — what actually
+      happened. Echoing the estimate back is not a trace.
+
+# Format Selection Guidelines
+format_selection:
+  use_pipeline:
+    - "Default for all data queries"
+    - "When operation order matters"
+    - "When there are multiple transformations"
+    - "When precision is critical"
+
+  use_sql_like:
+    - "User explicitly prefers SQL style"
+    - "Simple single-table queries"
+    - "When showing correspondence to actual SQL"
+
+  use_operation:
+    - "Any write operation (CREATE, UPDATE, DELETE)"
+    - "System modifications"
+    - "Irreversible actions"
+
+  use_report:
+    - "After an operation that ran directly, with no confirmation gate"
+    - "Never before an operation — a report is the trace, not the request"
+
+# Traceability — the relational instance of core's dryrun gate
+# (../../core/protocol.yaml `workflow`).
+traceability:
+  run_directly: "A clear query of ordinary cost runs directly; its result is the report. e.g. Orders -> group(region) -> aggregate(total = sum(amount))."
+  confirm_first: "Clear but not reversible — any write (UPDATE / DELETE / INSERT), or a read whose cost is itself unrecoverable (e.g. a full scan of a very large table). Render the operation or read shape."
+  disambiguate: "Not clear — a vague argument (e.g. 高價值客戶) or an ambiguous operation. See the triggers below."
+  note: "A reversible bulk UPDATE runs directly + reports — render `report_formats.operation`. Scale alone does not force a confirmation; only irreversibility does."
+
+# Disambiguation Triggers  (concrete instances of the core disambiguation taxonomy)
+#   function_ambiguity  -> D5
+#   argument_vagueness  -> D1, D2, D4
+#   argument_ambiguity  -> D3
+disambiguation_triggers:
+
+  - id: "D1"
+    trigger: "Vague Time References"
+    taxonomy: "argument_vagueness"
+    examples:
+      - "上個月"
+      - "最近"
+      - "去年"
+      - "lately"
+      - "recently"
+    resolution: |
+      「{term}」可以有不同解釋：
+      1. {option_1} (例：2024-11-01 ~ 2024-11-30)
+      2. {option_2} (例：過去30天)
+      3. {option_3} (例：上一個完整月份)
+
+      您指的是哪一個？
+
+  - id: "D2"
+    trigger: "Undefined Business Terms"
+    taxonomy: "argument_vagueness"
+    examples:
+      - "高價值客戶"
+      - "活躍用戶"
+      - "忠誠客戶"
+      - "high-value customer"
+      - "active user"
+    resolution: |
+      「{term}」在系統中有幾種定義方式：
+      1. {definition_1}（推薦）
+      2. {definition_2}
+      3. 自訂條件
+
+      您想用哪一個？
+
+  - id: "D3"
+    trigger: "Polysemous Terms"
+    taxonomy: "argument_ambiguity"
+    examples:
+      - "銷售（金額 vs 數量）"
+      - "客戶（帳號 vs 自然人）"
+      - "訂單（筆數 vs 金額）"
+    resolution: |
+      「{term}」可能指：
+      1. {meaning_1}
+      2. {meaning_2}
+
+      請確認您要的是？
+
+  - id: "D4"
+    trigger: "Implicit Aggregation"
+    taxonomy: "argument_vagueness"
+    examples:
+      - "各區的銷售"
+      - "每月營收"
+    resolution: |
+      您要的「{metric}」是：
+      1. 總和 (sum)
+      2. 平均 (average)
+      3. 計數 (count)
+      4. 其他
+
+      請確認？
+
+  - id: "D5"
+    trigger: "Operation Order Ambiguity"
+    taxonomy: "function_ambiguity"
+    examples:
+      - "篩選後加總 vs 加總後篩選"
+      - "先分組再過濾 vs 先過濾再分組"
+    resolution: |
+      操作順序會影響結果。請確認順序：
+      1. 先 {op1} 再 {op2}（推薦）
+      2. 先 {op2} 再 {op1}
+
+      您要哪一個？
+
+# Response types and workflow: see ../../core/protocol.yaml.
+
+# Integration with Dictionary
+dictionary_usage:
+  description: |
+    The ./dictionary.yaml file provides:
+    - Standard terminology mappings
+    - Business term definitions
+    - Aggregate function names
+
+    AI should use dictionary entries to:
+    - Recognize synonyms
+    - Apply default definitions
+    - Suggest operationalizations
+
+# Schema Integration
+schema_integration:
+  description: |
+    The relational extension requires schema awareness to:
+    - Use correct table and field names
+    - Validate field existence before confirmation
+    - Show available fields for user reference
+
+    IMPORTANT: Foresay itself does not contain schema definitions.
+    Each project should specify schema location in its own configuration
+    (e.g., CLAUDE.md or project config).
+
+  requirements:
+    - table_names: "Available tables and their aliases"
+    - field_names: "Field names, types, and aliases per table"
+    - relationships: "Table relationships for join operations"
+    - aggregation_mapping: "Common terms to aggregation functions"
+
+  workflow:
+    - step: 1
+      action: "Load schema from project-specified location"
+      note: "Location defined in project configuration, not Foresay"
+
+    - step: 2
+      action: "Map user terminology to tables/fields"
+      note: "Use aliases from schema to resolve user terms"
+
+    - step: 3
+      action: "Validate field existence"
+      note: "Ensure all fields in confirmation actually exist"
+
+    - step: 4
+      action: "Include field hints in confirmation"
+      note: "Show available fields when helpful"
+
+  schema_requirements:
+    description: |
+      A valid schema source should provide:
+      - tables: List of available tables with descriptions
+      - fields: For each table, list of fields with types and aliases
+      - relationships: Foreign key relationships between tables
+      - aggregation_mapping: Common business terms to aggregation operations
+
+  example_with_schema:
+    description: "Example of schema-aware confirmation"
+    user_input: "找評分最高的產品"
+    confirmation: |
+      根據 reviews 表，我理解您要的是：
+
+      reviews
+        -> group(product_id)
+        -> aggregate(avg_rating = mean(rating))
+        -> sort(avg_rating desc)
+        -> limit({N})
+
+      可用欄位：review_id, product_id, rating, review_date, review_text
+      （product_id 對應您說的「產品」）
+
+      這樣對嗎？
+
+# Version History
+changelog:
+  - version: "4.0.0"
+    date: "2026-05-19"
+    changes:
+      - "Re-scope: relocated from root protocol.yaml into extensions/relational/ as the canonical host extension."
+      - "Host-agnostic sections (principles, response_types, workflow) moved to ../../core/protocol.yaml."
+      - "Triggers D1–D5 tagged with their core disambiguation-taxonomy category."
+
+  - version: "3.1.0"
+    date: "2025-12-24"
+    changes:
+      - "Added schema_integration section for schema-aware confirmations"
+      - "Schema integration is generic - no project-specific paths"
+      - "Each project specifies schema location in own configuration"
+      - "Added example of schema-aware confirmation"
+
+  - version: "3.0.0"
+    date: "2025-12-24"
+    changes:
+      - "BREAKING: Pipeline is now the default format"
+      - "BREAKING: Renamed 'query' format to 'sql_like'"
+      - "BREAKING: Removed 'comparison' format (use pipeline instead)"
+      - "Added explicit operation order as core principle (P2)"
+      - "Added D5: Operation Order Ambiguity trigger"
+      - "Added format selection guidelines"
+      - "Added examples for each format"
+
+  - version: "2.0.0"
+    date: "2025-12-24"
+    changes:
+      - "Initial protocol definition"
+      - "Repositioned NSQL as confirmation protocol"
