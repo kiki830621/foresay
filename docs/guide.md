@@ -64,6 +64,37 @@ BRANCH
                                   └─ format: see "Report Format Specification"
 ```
 
+### Compact Rendering
+
+The whole branch logic in one block, for an adopter to show a user before the
+detailed shapes below. It is a rendering of `workflow` and `residue` in
+[`core/protocol.yaml`](../core/protocol.yaml), not a new rule. Replace
+`<version>` with the content of [`VERSION`](../VERSION).
+
+```
+adopt(protocol = foresay <version>)
+  scope: all subsequent operations
+  branch:
+    not clear            -> disambiguate, never guess; then re-dryrun
+    clear + irreversible -> render confirmation (action / target / parameters /
+                            estimated scope / irreversibility warning),
+                            wait for the user, then execute or iterate
+      but pre-confirmed  -> run directly, report actual scope afterwards
+    clear + reversible   -> run directly, report actual scope afterwards
+                            (for a read, the result is the report)
+  irreversible: state not restorable, or unrecoverable cost (compute / money /
+                quota), or externally observed (e.g. a sent message)
+  pre-confirmed: the act is on the adopter's closed list of acts a request
+                 may pre-confirm (by default, no act whose payload reaches
+                 anyone other than the requester), and the request itself,
+                 not a relayed approval, meets all three:
+    PC1 clarity          exactly one interpretation
+    PC2 named act        the request names the irreversible act itself
+    PC3 no excess        the payload adds nothing unspecified or unseen
+  residue: intent that cannot be operationalized is stated explicitly,
+           never silently dropped
+```
+
 ---
 
 ## Confirmation Format Specification
