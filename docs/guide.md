@@ -82,8 +82,12 @@ adopt(protocol = foresay <version>)
       but pre-confirmed  -> run directly, report actual scope afterwards
     clear + reversible   -> run directly, report actual scope afterwards
                             (for a read, the result is the report)
+  irreversible: state not restorable, or unrecoverable cost (compute / money /
+                quota), or externally observed (e.g. a sent message)
   pre-confirmed: the act is on the adopter's closed list of acts a request
-                 may pre-confirm, and the request itself meets all three:
+                 may pre-confirm (by default, no act whose payload reaches
+                 anyone other than the requester), and the request itself,
+                 not a relayed approval, meets all three:
     PC1 clarity          exactly one interpretation
     PC2 named act        the request names the irreversible act itself
     PC3 no excess        the payload adds nothing unspecified or unseen
